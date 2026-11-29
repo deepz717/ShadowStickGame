@@ -1,12 +1,11 @@
 package com.example.game;
 
 import com.badlogic.gdx.InputAdapter;
-import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 
 public class InputManager extends InputAdapter {
-    private GameScreen gameScreen;
+    private final GameScreen gameScreen;
 
     // Virtual D-Pad variables
     private Vector2 dpadCenter = new Vector2(120, 120);
@@ -19,6 +18,7 @@ public class InputManager extends InputAdapter {
     private Vector2 attackButtonPos = new Vector2(700, 120);
     private float attackButtonRadius = 60;
     private boolean attackPressed = false;
+    private boolean onlineAttackQueued = false;
     private int attackPointer = -1;
 
     private Vector2 specialButtonPos = new Vector2(700, 220);
@@ -37,10 +37,32 @@ public class InputManager extends InputAdapter {
     private float kamehamehaButtonRadius = 50;
     private boolean kamehamehaPressed = false;
     private int kamehamehaPointer = -1;
+    private int tankPointer = -1;
+    private int settingsPointer = -1;
+    private boolean musicSliderPointer = false;
+    private final Vector2 joystickDirection = new Vector2();
+    private final Vector3 touchPosition = new Vector3();
 
     public InputManager(GameScreen gameScreen) {
         this.gameScreen = gameScreen;
         joystickPos.set(dpadCenter);
+    }
+
+    /** Keep the original bottom-left joystick and anchor every action target to the bottom-right safe area. */
+    public void updateLayout(float viewportWidth, float viewportHeight) {
+        float right = viewportWidth - 92f;
+        float bottom = 118f;
+        dpadCenter.set(120f, 120f);
+        dpadRadius = 80f;
+        attackButtonPos.set(right, bottom);
+        attackButtonRadius = 62f;
+        switchButtonPos.set(right - 126f, bottom);
+        switchButtonRadius = 46f;
+        kamehamehaButtonPos.set(right, bottom + 126f);
+        kamehamehaButtonRadius = 52f;
+        specialButtonPos.set(right - 126f, bottom + 126f);
+        specialButtonRadius = 48f;
+        tankButtonPos.set(right - 126f, bottom + 252f);
     }
 
 
@@ -48,23 +70,19 @@ public class InputManager extends InputAdapter {
     @Override
     public boolean touchDragged(int screenX, int screenY, int pointer) {
 
-        // Let GameScreen handle all UI touches first
-        if (gameScreen.handleAllTouches(screenX, screenY, pointer)) {
+        if (pointer == settingsPointer) {
+            if (musicSliderPointer) gameScreen.handleMusicVolumeDrag(screenX, screenY);
+            else gameScreen.handleSfxVolumeDrag(screenX, screenY);
             return true;
         }
         if (joystickActive && pointer == joystickPointer && !gameScreen.isGameOver()) {
-            Vector3 touchPos = gameScreen.getCamera().unproject(new Vector3(screenX, screenY, 0));
-
-            if (isTouchOnWallBoundary(touchPos)) {
-                return true;
-            }
-
-            Vector2 direction = new Vector2(touchPos.x, touchPos.y).sub(dpadCenter);
-            float distance = direction.len();
+            gameScreen.getCamera().unproject(touchPosition.set(screenX, screenY, 0));
+            joystickDirection.set(touchPosition.x, touchPosition.y).sub(dpadCenter);
+            float distance = joystickDirection.len();
             if (distance > dpadRadius) {
-                direction.nor().scl(dpadRadius);
+                joystickDirection.nor().scl(dpadRadius);
             }
-            joystickPos.set(dpadCenter).add(direction);
+            joystickPos.set(dpadCenter).add(joystickDirection);
             return true;
         }
         return false;
@@ -72,6 +90,12 @@ public class InputManager extends InputAdapter {
 
     @Override
     public boolean touchUp(int screenX, int screenY, int pointer, int button) {
+        if (pointer == settingsPointer) {
+            settingsPointer = -1;
+            musicSliderPointer = false;
+            gameScreen.endSettingsDrag();
+            return true;
+        }
         if (pointer == joystickPointer) {
             joystickActive = false;
             joystickPointer = -1;
@@ -97,7 +121,12 @@ public class InputManager extends InputAdapter {
         if (pointer == kamehamehaPointer) {
             kamehamehaPressed = false;
             kamehamehaPointer = -1;
-            gameScreen.releaseKamehameha();
+            if (!gameScreen.isOnlineMatchActive()) gameScreen.releaseKamehameha();
+            return true;
+        }
+        if (pointer == tankPointer) {
+            tankPressed = false;
+            tankPointer = -1;
             return true;
         }
         return false;
@@ -105,16 +134,20 @@ public class InputManager extends InputAdapter {
     // New method to check if any action is active
     public boolean isAnyActionActive() {
         return joystickActive || attackPressed || specialPressed ||
-            switchPressed || kamehamehaPressed;
+            switchPressed || kamehamehaPressed || tankPressed;
     }
 
     // In InputManager.java, replace the touchDown method:
     @Override
     public boolean touchDown(int screenX, int screenY, int pointer, int button) {
-        Vector3 touchPos = gameScreen.getCamera().unproject(new Vector3(screenX, screenY, 0));
+        Vector3 touchPos = gameScreen.getCamera().unproject(touchPosition.set(screenX, screenY, 0));
 
-        // Let GameScreen handle all UI touches first
         if (gameScreen.handleAllTouches(screenX, screenY, pointer)) {
+            if (gameScreen.isSettingsOpen() && (gameScreen.getUIManager().getMusicSlider().contains(touchPos.x, touchPos.y) ||
+                gameScreen.getUIManager().getSfxSlider().contains(touchPos.x, touchPos.y))) {
+                settingsPointer = pointer;
+                musicSliderPointer = gameScreen.getUIManager().getMusicSlider().contains(touchPos.x, touchPos.y);
+            }
             return true;
         }
 
@@ -132,13 +165,10 @@ public class InputManager extends InputAdapter {
             return true;
         }
 
-        // Check if touch is on wall boundaries
-        if (isTouchOnWallBoundary(touchPos)) {
-            return false;
-        }
+        if (gameScreen.isRoundIntroActive()) return true;
 
         // Check D-Pad touch
-        if (touchPos.dst(dpadCenter.x, dpadCenter.y, 0) <= dpadRadius && joystickPointer == -1) {
+        if (isWithinRadius(touchPos.x, touchPos.y, dpadCenter, dpadRadius) && joystickPointer == -1) {
             joystickActive = true;
             joystickPointer = pointer;
             joystickPos.set(touchPos.x, touchPos.y);
@@ -146,22 +176,41 @@ public class InputManager extends InputAdapter {
         }
 
         // Check attack button
-        if (touchPos.dst(attackButtonPos.x, attackButtonPos.y, 0) <= attackButtonRadius && attackPointer == -1) {
+        if (isWithinRadius(touchPos.x, touchPos.y, attackButtonPos, attackButtonRadius) && attackPointer == -1) {
             attackPressed = true;
+            if (gameScreen.isOnlineMatchActive()) onlineAttackQueued = true;
             attackPointer = pointer;
             return true;
         }
 
         // Check weapon switch button
-        if (touchPos.dst(switchButtonPos.x, switchButtonPos.y, 0) <= switchButtonRadius && switchPointer == -1) {
+        if (isWithinRadius(touchPos.x, touchPos.y, switchButtonPos, switchButtonRadius) && switchPointer == -1) {
             switchPressed = true;
             switchPointer = pointer;
             gameScreen.switchWeapon();
             return true;
         }
 
+        if (gameScreen.isOnlineMatchActive()) {
+            if (isWithinRadius(touchPos.x, touchPos.y, tankButtonPos, tankButtonRadius) && tankPointer == -1) {
+                tankPressed = true;
+                tankPointer = pointer;
+                return true;
+            }
+            if (isWithinRadius(touchPos.x, touchPos.y, specialButtonPos, specialButtonRadius) && specialPointer == -1) {
+                specialPressed = true;
+                specialPointer = pointer;
+                return true;
+            }
+            if (isWithinRadius(touchPos.x, touchPos.y, kamehamehaButtonPos, kamehamehaButtonRadius) && kamehamehaPointer == -1) {
+                kamehamehaPressed = true;
+                kamehamehaPointer = pointer;
+                return true;
+            }
+        }
+
         // Check Kamehameha button
-        if (touchPos.dst(kamehamehaButtonPos.x, kamehamehaButtonPos.y, 0) <= kamehamehaButtonRadius &&
+        if (isWithinRadius(touchPos.x, touchPos.y, kamehamehaButtonPos, kamehamehaButtonRadius) &&
             kamehamehaPointer == -1 && gameScreen.isSpecialReady() && gameScreen.getPlayer1().isGrounded()) {
             kamehamehaPressed = true;
             kamehamehaPointer = pointer;
@@ -172,17 +221,28 @@ public class InputManager extends InputAdapter {
         return false;
     }
 
+    private boolean isWithinRadius(float x, float y, Vector2 center, float radius) {
+        float dx = x - center.x;
+        float dy = y - center.y;
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
+    public void clearActiveTouches() {
+        boolean wasCharging = kamehamehaPressed;
+        joystickActive = attackPressed = onlineAttackQueued = specialPressed = switchPressed = kamehamehaPressed = tankPressed = false;
+        joystickPointer = attackPointer = specialPointer = switchPointer = kamehamehaPointer = tankPointer = -1;
+        settingsPointer = -1;
+        musicSliderPointer = false;
+        joystickPos.set(dpadCenter);
+        gameScreen.stopCrouch();
+        if (wasCharging) gameScreen.cancelKamehamehaCharge();
+        gameScreen.endSettingsDrag();
+    }
+
     // New method for input validation
     public boolean isValidInputArea(float x, float y) {
-        return !isTouchOnWallBoundary(new Vector3(x, y, 0));
-    }
-    private boolean isTouchOnWallBoundary(Vector3 touchPos) {
-        float leftWall = 0;
-        float rightWall = 800;
-        float wallWidth = 20;
-
-        return (touchPos.x >= leftWall && touchPos.x <= leftWall + wallWidth) ||
-            (touchPos.x <= rightWall && touchPos.x >= rightWall - wallWidth);
+        return x >= 0f && x <= gameScreen.getCamera().viewportWidth &&
+            y >= 0f && y <= gameScreen.getCamera().viewportHeight;
     }
 
     // Getters for game screen
@@ -195,7 +255,16 @@ public class InputManager extends InputAdapter {
     public Vector2 getSpecialButtonPos() { return specialButtonPos; }
     public float getSpecialButtonRadius() { return specialButtonRadius; }
     public boolean isAttackPressed() { return attackPressed; }
+    /** Consumes one online attack edge, including a tap released before the next fixed update. */
+    public boolean consumeOnlineAttack() {
+        boolean pressed = attackPressed || onlineAttackQueued;
+        onlineAttackQueued = false;
+        if (pressed) attackPressed = false;
+        return pressed;
+    }
     public boolean isSpecialPressed() { return specialPressed; }
+    public Vector2 getBlockButtonPos() { return specialButtonPos; }
+    public float getBlockButtonRadius() { return specialButtonRadius; }
 
     // New button getters
     public Vector2 getSwitchButtonPos() { return switchButtonPos; }

@@ -9,21 +9,22 @@ public class ScreenShake {
     private float intensity = 0f;
     private float duration = 0f;
     private float originalX, originalY;
-    private OrthographicCamera camera;
+    private final OrthographicCamera camera;
 
     public ScreenShake(OrthographicCamera camera) {
         this.camera = camera;
-        this.originalX = camera.position.x;
-        this.originalY = camera.position.y;
+        setOriginalPosition(camera.position.x, camera.position.y);
     }
 
     public void shake(float intensity, float duration) {
+        if (duration <= 0f || intensity <= 0f) return;
         this.intensity = Math.max(this.intensity, intensity);
         this.duration = Math.max(this.duration, duration);
     }
 
     public void update(float dt) {
         if (duration > 0) {
+            camera.position.set(originalX, originalY, camera.position.z);
             duration -= dt;
 
             // Apply random shake to camera
@@ -40,7 +41,10 @@ public class ScreenShake {
                 camera.position.y = originalY;
                 intensity = 0f;
             }
+        } else {
+            camera.position.set(originalX, originalY, camera.position.z);
         }
+        camera.update();
     }
 
     public void reset() {
@@ -53,6 +57,7 @@ public class ScreenShake {
     public void setOriginalPosition(float x, float y) {
         this.originalX = x;
         this.originalY = y;
+        if (camera != null) camera.position.set(x, y, camera.position.z);
     }
 
     public boolean isShaking() {

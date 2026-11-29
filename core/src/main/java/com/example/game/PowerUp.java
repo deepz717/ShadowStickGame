@@ -11,7 +11,7 @@ public class PowerUp {
         HEALTH, DAMAGE, SPEED, WEAPON
     }
 
-    private Vector2 position;
+    private final Vector2 position;
     private Type type;
     private float spawnTime;
     private boolean active;
@@ -19,7 +19,7 @@ public class PowerUp {
 
     public PowerUp(float x, float y, Type type) {
         this.position = new Vector2(x, y);
-        this.type = type;
+        this.type = type == null ? Type.HEALTH : type;
         this.spawnTime = LIFE_TIME;
         this.active = true;
     }
@@ -71,10 +71,12 @@ public class PowerUp {
     }
 
     public boolean checkCollision(StickPlayer player) {
-        if (!active) return false;
+        if (!active || player == null) return false;
 
-        float distance = position.dst(player.getPosition());
-        if (distance < 25f) { // Collision radius
+        Vector2 playerPosition = player.getPosition();
+        float dx = position.x - playerPosition.x;
+        float dy = position.y - playerPosition.y;
+        if (dx * dx + dy * dy < 25f * 25f) {
             applyEffect(player);
             active = false;
             return true;
@@ -92,13 +94,11 @@ public class PowerUp {
                     break;
 
                 case DAMAGE:
-                    enhancedPlayer.setDamageMultiplier(1.5f);
-                    // Reset after 10 seconds (you'd need a timer system)
+                    enhancedPlayer.setPowerUpDamageMultiplier(1.5f, LIFE_TIME);
                     break;
 
                 case SPEED:
-                    enhancedPlayer.setSpeedMultiplier(1.5f);
-                    // Reset after 10 seconds
+                    enhancedPlayer.setPowerUpSpeedMultiplier(1.5f, LIFE_TIME);
                     break;
 
                 case WEAPON:

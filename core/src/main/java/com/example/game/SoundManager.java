@@ -4,6 +4,10 @@ package com.example.game;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.audio.Music;
 import com.badlogic.gdx.audio.Sound;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Robust SoundManager:
@@ -22,6 +26,8 @@ public class SoundManager {
 
     // Background music (single track)
     private Music backgroundMusic;
+    private final Map<Integer, Sound> roundAnnouncerSounds = new HashMap<>();
+    private final Set<Integer> missingRoundAnnouncerSounds = new HashSet<>();
 
     // Volume controls (0..1)
     private float musicVolume = 0.5f;
@@ -38,16 +44,16 @@ public class SoundManager {
         loadAll();
     }
 
-    // Load audio assets with file existence checks. Safe to call multiple times.
+    // Load available audio assets once, using paths present in the assets directory.
     private void loadAll() {
         if (loaded) return;
 
         try {
-            hitSound = safeLoadSound("sounds/hit.wav");
-            jumpSound = safeLoadSound("sounds/jump.wav");
+            hitSound = safeLoadSound("sounds/hit.mp3");
+            jumpSound = safeLoadSound("sounds/attack.wav");
             attackSound = safeLoadSound("sounds/attack.wav");
             specialSound = safeLoadSound("sounds/special.wav");
-            gameOverSound = safeLoadSound("sounds/gameover.wav");
+            gameOverSound = safeLoadSound("sounds/special.wav");
 
             backgroundMusic = safeLoadMusic("sounds/background.mp3");
             if (backgroundMusic != null) {
@@ -96,17 +102,30 @@ public class SoundManager {
     public void playHit() {
         if (!soundsEnabled || hitSound == null) return;
         try {
-            long id = hitSound.play(sfxVolume);
-            // stop the sound after 1 second if it's longer (3s file)
-            com.badlogic.gdx.utils.Timer.schedule(new com.badlogic.gdx.utils.Timer.Task() {
-                @Override
-                public void run() {
-                    hitSound.stop(id);
-                }
-            }, 1f); // stop after 1 second
+            hitSound.play(sfxVolume);
         } catch (Exception e) {
             Gdx.app.error("SoundManager", "playHit failed: " + e.getMessage());
         }
+    }
+
+    /** Plays the authored voice line or original synthesized round-start cue when available. */
+    public void playRoundAnnouncement(int round) {
+        if (!soundsEnabled || round < 1) return;
+        if (missingRoundAnnouncerSounds.contains(round)) return;
+        Sound announcer = roundAnnouncerSounds.get(round);
+        if (announcer == null) {
+            String base = "sounds/announcer/round_" + round;
+            announcer = safeLoadSound(base + ".ogg");
+            if (announcer == null) announcer = safeLoadSound(base + ".mp3");
+            if (announcer == null) announcer = safeLoadSound(base + ".wav");
+            if (announcer == null) {
+                missingRoundAnnouncerSounds.add(round);
+                return;
+            }
+            roundAnnouncerSounds.put(round, announcer);
+        }
+        try { announcer.play(sfxVolume); }
+        catch (Throwable t) { Gdx.app.error("SoundManager", "Round announcer playback failed: " + t.getMessage()); }
     }
 
     public void playJump() {
@@ -181,7 +200,10 @@ public class SoundManager {
         if (!musicEnabled) return;
         if (backgroundMusic == null) return;
         try {
-            if (!backgroundMusic.isPlaying()) backgroundMusic.play();
+            if (!backgroundMusic.isPlaying()) {
+                backgroundMusic.setVolume(musicVolume);
+                backgroundMusic.play();
+            }
         } catch (Throwable t) {
             Gdx.app.error("SoundManager", "resumeBackgroundMusic failed: " + t.getMessage());
         }
@@ -219,10 +241,9 @@ public class SoundManager {
     public void setMusicEnabled(boolean enabled) {
         this.musicEnabled = enabled;
         if (!enabled) {
-            pauseBackgroundMusic();
+            stopBackgroundMusic();
         } else {
-            // resume only when enabled
-            resumeBackgroundMusic();
+            startBackgroundMusic();
         }
     }
 
@@ -264,6 +285,11 @@ public class SoundManager {
             if (attackSound != null) { attackSound.dispose(); attackSound = null; }
             if (specialSound != null) { specialSound.dispose(); specialSound = null; }
             if (gameOverSound != null) { gameOverSound.dispose(); gameOverSound = null; }
+            for (Sound announcer : roundAnnouncerSounds.values()) {
+                if (announcer != null) announcer.dispose();
+            }
+            roundAnnouncerSounds.clear();
+            missingRoundAnnouncerSounds.clear();
 
             if (backgroundMusic != null) {
                 try {

@@ -46,6 +46,8 @@ public class StickPlayer {
     protected float attackTimer;
     protected float specialAttackTimer;
     protected float attackAngle;
+    protected float weaponEquipTimer;
+    protected int weaponSpinDirection = 1;
 
     // Animation vars
     protected boolean isHit;
@@ -56,7 +58,7 @@ public class StickPlayer {
     protected float crouchAmount;
 
     // Damage numbers list (static to share across instances)
-    protected static List<DamageNumber> damageNumbers = new ArrayList<>();
+    protected static final List<DamageNumber> damageNumbers = new ArrayList<>();
 
     // Reference to screen shake (set by GameScreen)
     protected static ScreenShake screenShake;
@@ -86,6 +88,7 @@ public class StickPlayer {
     protected final Vector2 reusableStickStart = new Vector2();
     protected final Vector2 reusableStickEnd = new Vector2();
     protected final Vector2 reusableHb = new Vector2();
+    protected final FighterPose fighterPose = new FighterPose();
 
     public StickPlayer(Vector2 startPosition, boolean isPlayer1, int maxHealth) {
         this.position = new Vector2(startPosition);
@@ -107,6 +110,7 @@ public class StickPlayer {
         this.flipTimer = 0f;
         this.flipRotation = 0f;
         this.attackAngle = 0f;
+        this.weaponEquipTimer = 0f;
 
         this.isHit = false;
         this.hitTimer = 0f;
@@ -117,6 +121,11 @@ public class StickPlayer {
 
         // Initialize with default stick weapon
         this.currentWeapon = new StickWeapon(this);
+    }
+
+    /** Sets the stable online visual identity without changing local input ownership. */
+    public void setOnlineSlotAppearance(int serverSlot) {
+        if (serverSlot == 0 || serverSlot == 1) isPlayer1 = serverSlot == 0;
     }
 
     // Static method to set screen shake reference
@@ -146,8 +155,10 @@ public class StickPlayer {
     }
 
     public void update(float dt, StickPlayer opponent) {
+        if (dt <= 0f) return;
         // Update weapon
-        if (currentWeapon != null) {
+        boolean deferKatanaUpdate = currentWeapon instanceof KatanaWeapon;
+        if (currentWeapon != null && !deferKatanaUpdate) {
             currentWeapon.update(dt, opponent);
         }
 
@@ -167,13 +178,13 @@ public class StickPlayer {
             if (velocity.y > 0) velocity.y = 0;
         }
 
-        // Ground collision
+        // Ground collision. Always exit a flip on landing, even if its timer is still active.
         if (position.y <= GROUND_Y) {
             position.y = GROUND_Y;
             velocity.y = 0f;
             isJumping = false;
             jumpAnimation = 0f;
-            if (isFlipping && flipTimer <= 0f) {
+            if (isFlipping) {
                 endFlip();
             }
         } else {
@@ -218,6 +229,7 @@ public class StickPlayer {
         } else {
             crouchAmount = Math.max(crouchAmount - dt * 6f, 0f);
         }
+        weaponEquipTimer = Math.max(0f, weaponEquipTimer - dt);
 
         // Hit animation timers
         if (isHit) {
@@ -232,6 +244,14 @@ public class StickPlayer {
             velocity.x *= 0.92f;
             if (Math.abs(velocity.x) < 0.5f) velocity.x = 0f;
         }
+        fighterPose.update(this, dt);
+        if (deferKatanaUpdate && currentWeapon != null) currentWeapon.update(dt, opponent);
+    }
+
+    FighterPose getFighterPose() { return fighterPose; }
+
+    void updatePosePreview(float dt) {
+        if (dt > 0f) fighterPose.update(this, Math.min(dt, 0.05f));
     }
 
     // UPDATED: takeDamage with visual feedback
@@ -243,6 +263,10 @@ public class StickPlayer {
 
         int actualDamage = damage;
         health = Math.max(0, health - actualDamage);
+        ParticleEffect.bloodSplash(position.x, position.y + 30f, actualDamage);
+        isHit = true;
+        hitTimer = HIT_DURATION;
+        hitFlashTimer = HIT_FLASH_DURATION;
 
         // Add damage number for visual feedback
         addDamageNumber(position.x, position.y + 30f, actualDamage);
@@ -270,7 +294,7 @@ public class StickPlayer {
             if (isHit && hitFlashTimer > HIT_FLASH_DURATION / 2f) {
                 shapeRenderer.setColor(1f, 0.3f, 0.3f, 1f);
             } else {
-                shapeRenderer.setColor(1f, 1f, 1f, 1f);
+        shapeRenderer.setColor(1f, 1f, 1f, 1f);
             }
         } else {
             if (isHit && hitFlashTimer > HIT_FLASH_DURATION / 2f) {
@@ -280,32 +304,11 @@ public class StickPlayer {
             }
         }
 
-        // Base coordinates
-        float headY = position.y + 30f + jumpAnimation - (crouchAmount * 10f);
-        float bodyTopY = position.y + 20f + jumpAnimation - (crouchAmount * 10f);
-        float bodyBottomY = position.y + jumpAnimation - (crouchAmount * 15f);
-
-        float bodySway = (float)Math.sin(walkAnimationTimer) * 2f * (1f - crouchAmount);
-        float armDirection = facingRight ? 1f : -1f;
-        float armSway = (float)Math.sin(walkAnimationTimer + (facingRight ? 0 : Math.PI)) * 5f * (1f - crouchAmount);
-
-        // Render weapon
-        if (currentWeapon != null && !isSpecialAttacking) {
-            currentWeapon.render(shapeRenderer, bodyBottomY, armDirection);
-        }
-
-        // Rotation center
-        float cx = position.x;
-        float cy = bodyTopY;
-
-        if (isFlipping) {
-            drawFlippedCharacter(shapeRenderer, headY, bodyTopY, bodyBottomY, bodySway, armDirection, armSway, cx, cy);
-        } else {
-            drawNormalCharacter(shapeRenderer, headY, bodyTopY, bodyBottomY, bodySway, armDirection, armSway);
-        }
+        fighterPose.render(shapeRenderer, this);
+        if (currentWeapon != null && !isSpecialAttacking) currentWeapon.render(shapeRenderer, fighterPose);
 
         // Draw health bar
-        drawHealthBar(shapeRenderer, headY);
+        drawHealthBar(shapeRenderer, fighterPose.head.y);
     }
 
     // Rest of your existing methods remain the same...
@@ -355,10 +358,12 @@ public class StickPlayer {
 
     protected void drawHealthBar(ShapeRenderer shapeRenderer, float headY) {
         float healthPercent = (float)health / (float)maxHealth;
-        shapeRenderer.setColor(1f, 0f, 0f, 1f);
-        shapeRenderer.rect(position.x - 25f, headY + 20f, 50f, 5f);
-        shapeRenderer.setColor(0f, 1f, 0f, 1f);
-        shapeRenderer.rect(position.x - 25f, headY + 20f, 50f * healthPercent, 5f);
+        shapeRenderer.setColor(0.04f, 0.05f, 0.08f, 0.9f);
+        shapeRenderer.rect(position.x - 27f, headY + 19f, 54f, 7f);
+        shapeRenderer.setColor(0.25f, 0.08f, 0.1f, 1f);
+        shapeRenderer.rect(position.x - 25f, headY + 21f, 50f, 3f);
+        shapeRenderer.setColor(0.95f * healthPercent + 0.1f, 0.18f + 0.65f * healthPercent, 0.18f, 1f);
+        shapeRenderer.rect(position.x - 25f, headY + 21f, 50f * healthPercent, 3f);
     }
 
     protected static void rotatePoint(float ox, float oy, float cx, float cy, float angleDeg, Vector2 out) {
@@ -420,7 +425,7 @@ public class StickPlayer {
             flipRotation = 0f;
             isJumping = true;
             velocity.y = JUMP_FORCE * 0.9f;
-            velocity.x = facingRight ? -520f : -520f;
+            velocity.x = facingRight ? -520f : 520f;
         }
     }
 
@@ -432,7 +437,7 @@ public class StickPlayer {
             flipRotation = 0f;
             isJumping = true;
             velocity.y = JUMP_FORCE * 0.9f;
-            velocity.x = facingRight ? 520f : 520f;
+            velocity.x = facingRight ? 520f : -520f;
         }
     }
 
@@ -503,6 +508,7 @@ public class StickPlayer {
                 currentWeapon = new StickWeapon(this);
                 break;
         }
+        weaponEquipTimer = 0.32f;
 
         // Reset attack state when switching weapons
         isAttacking = false;
@@ -519,6 +525,67 @@ public class StickPlayer {
         if (currentWeapon != null) {
             currentWeapon.directionalAttack(angle);
         }
+    }
+
+    public void applyNetworkState(float x, float y, int networkHealth, boolean attacking, boolean grounded,
+                                  boolean blocking, boolean dodging, boolean flipping, int flipDirection,
+                                  String weaponName, boolean facesRight,
+                                  float networkVx, float networkAttackAngle, int attackVariant,
+                                  boolean bulletActive, float bulletX, float bulletY, float bulletVx, float frameDelta) {
+        float blend = Math.min(1f, Math.max(0f, frameDelta) * 15f);
+        position.x += (x - position.x) * blend;
+        // Server Y is height above the arena floor; player positions are world coordinates with GROUND_Y baseline.
+        float worldY = GROUND_Y + Math.max(0f, y);
+        position.y += (worldY - position.y) * blend;
+        jumpAnimation = 0f;
+        velocity.set(networkVx, 0f);
+        if (Math.abs(networkVx) >= 300f) velocity.x = Math.copySign(301f, networkVx);
+        int previousHealth = health;
+        health = Math.max(0, Math.min(maxHealth, networkHealth));
+        if (health < previousHealth) {
+            int damage = previousHealth - health;
+            ParticleEffect.bloodSplash(position.x, position.y + 30f, damage);
+            isHit = true;
+            hitTimer = HIT_DURATION;
+            hitFlashTimer = HIT_FLASH_DURATION;
+            addDamageNumber(position.x, position.y + 30f, damage);
+        }
+        facingRight = facesRight;
+        attackAngle = Math.max(-45f, Math.min(45f, networkAttackAngle));
+        isMoving = Math.abs(networkVx) > 5f;
+        if (isMoving) walkAnimationTimer += Math.max(0f, frameDelta) * Math.min(1.3f, Math.abs(networkVx) / 220f) * 10f;
+        else walkAnimationTimer = 0f;
+        isJumping = !grounded;
+        isCrouching = blocking;
+        crouchAmount = blocking ? 1f : 0f;
+        isFlipping = dodging || flipping;
+        int rotationDirection = dodging ? 1 : (flipDirection < 0 ? -1 : 1);
+        if (isFlipping) flipRotation += 720f * Math.max(0f, frameDelta) * rotationDirection;
+        else flipRotation = 0f;
+        weaponEquipTimer = Math.max(0f, weaponEquipTimer - frameDelta);
+        if (isHit) {
+            hitTimer = Math.max(0f, hitTimer - frameDelta);
+            hitFlashTimer = Math.max(0f, hitFlashTimer - frameDelta);
+            if (hitTimer <= 0f) isHit = false;
+        }
+        if (weaponName != null && currentWeapon != null && !weaponName.equals(currentWeapon.getWeaponName())) {
+            switch (weaponName) {
+                case "STICK": currentWeapon = new StickWeapon(this); weaponEquipTimer = 0.32f; break;
+                case "AK47": currentWeapon = new AK47Weapon(this); weaponEquipTimer = 0.32f; break;
+                case "KATANA": currentWeapon = new KatanaWeapon(this); weaponEquipTimer = 0.32f; break;
+                case "SHOTGUN": currentWeapon = new ShotgunWeapon(this); weaponEquipTimer = 0.32f; break;
+            }
+        }
+        if (currentWeapon instanceof AK47Weapon)
+            ((AK47Weapon)currentWeapon).applyNetworkBullet(bulletActive, bulletX, bulletY + GROUND_Y, bulletVx);
+        if (attacking && !isAttacking) {
+            if (currentWeapon instanceof KatanaWeapon) ((KatanaWeapon)currentWeapon).playVisualAttack(attackVariant);
+            else if (currentWeapon != null) currentWeapon.playVisualAttack();
+        } else if (!attacking && !(currentWeapon instanceof KatanaWeapon)) {
+            isAttacking = false;
+        }
+        fighterPose.update(this, Math.max(0f, Math.min(frameDelta, 0.05f)));
+        if (currentWeapon != null) currentWeapon.updateVisual(frameDelta);
     }
 
     // Getters
