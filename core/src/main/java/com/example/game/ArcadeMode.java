@@ -82,11 +82,9 @@ public class ArcadeMode {
     public void advanceToNextOpponent() {
         currentOpponentIndex++;
         round++;
+        score += 100 * round;
 
         if (currentOpponentIndex < opponents.size()) {
-            // Award points for defeating opponent
-            score += 100 * round;
-
             // Make next opponent slightly stronger
             EnhancedStickPlayer nextOpponent = opponents.get(currentOpponentIndex);
             nextOpponent.setBaseHealth(getHealthForLevel(currentOpponentIndex + 1));
@@ -96,6 +94,17 @@ public class ArcadeMode {
 
     public boolean isArcadeComplete() {
         return currentOpponentIndex >= opponents.size();
+    }
+
+    public boolean hasCurrentOpponent() {
+        return getCurrentOpponent() != null;
+    }
+
+    public void reset() {
+        currentOpponentIndex = 0;
+        score = 0;
+        round = 1;
+        initializeOpponents();
     }
 
     public int getScore() { return score; }

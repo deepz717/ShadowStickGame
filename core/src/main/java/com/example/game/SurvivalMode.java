@@ -14,7 +14,8 @@ public class SurvivalMode {
     private int score = 0;
     private int enemiesDefeated = 0;
 
-    private List<EnhancedStickPlayer> activeEnemies;
+    private final List<EnhancedStickPlayer> activeEnemies;
+    private final List<EnhancedStickPlayer> readOnlyActiveEnemies;
     private float waveTimer = 0f;
     private boolean betweenWaves = true;
     private static final float WAVE_COOLDOWN = 5f; // 5 seconds between waves
@@ -32,10 +33,12 @@ public class SurvivalMode {
 
     public SurvivalMode() {
         activeEnemies = new ArrayList<>();
+        readOnlyActiveEnemies = java.util.Collections.unmodifiableList(activeEnemies);
         startNextWave();
     }
 
     public void update(float dt, List<PowerUp> powerUps, Vector2 playerPosition) {
+        if (dt <= 0f || powerUps == null || playerPosition == null) return;
         if (betweenWaves) {
             waveTimer -= dt;
             if (waveTimer <= 0) {
@@ -43,22 +46,6 @@ public class SurvivalMode {
                 spawnWaveEnemies();
             }
         } else {
-            // Check if wave is complete
-            if (activeEnemies.isEmpty()) {
-                betweenWaves = true;
-                waveTimer = WAVE_COOLDOWN;
-                currentWave++;
-
-                // Increase global difficulty
-                globalDifficultyMultiplier = 1.0f + ((currentWave - 1) * DIFFICULTY_INCREASE_PER_WAVE);
-
-                // Wave completion bonus scales with difficulty
-                score += (500 * currentWave) + (int)(currentWave * 100 * globalDifficultyMultiplier);
-
-                Gdx.app.log("Survival", "Wave " + currentWave + " completed! Difficulty: " +
-                    String.format("%.2f", globalDifficultyMultiplier));
-            }
-
             // Chance to spawn power-up during wave (scales with difficulty)
             float spawnChance = POWER_UP_SPAWN_CHANCE * dt * (1f + (globalDifficultyMultiplier * 0.5f));
             if (Math.random() < spawnChance) {
@@ -66,7 +53,20 @@ public class SurvivalMode {
             }
         }
 
-        // Update active enemies
+    }
+
+    public void onEnemiesUpdated() {
+        if (betweenWaves || !activeEnemies.isEmpty()) return;
+        betweenWaves = true;
+        waveTimer = WAVE_COOLDOWN;
+        currentWave++;
+        globalDifficultyMultiplier = 1.0f + ((currentWave - 1) * DIFFICULTY_INCREASE_PER_WAVE);
+        score += (500 * currentWave) + (int)(currentWave * 100 * globalDifficultyMultiplier);
+        Gdx.app.log("Survival", "Wave " + currentWave + " completed! Difficulty: " +
+            String.format("%.2f", globalDifficultyMultiplier));
+    }
+
+    public void removeDefeatedEnemies() {
         activeEnemies.removeIf(enemy -> enemy.getHealth() <= 0);
     }
 
@@ -205,7 +205,7 @@ public class SurvivalMode {
 
         // Higher waves have better chance for rare power-ups
         PowerUp.Type powerUpType;
-        double rareChance = 0.1f + (currentWave * 0.01f);
+        double rareChance = Math.min(0.75f, 0.1f + (currentWave * 0.01f));
 
         if (Math.random() < rareChance && currentWave > 5) {
             // Rare power-up (damage or weapon)
@@ -253,7 +253,7 @@ public class SurvivalMode {
         return activeEnemies.size();
     }
 
-    public List<EnhancedStickPlayer> getActiveEnemies() { return activeEnemies; }
+    public List<EnhancedStickPlayer> getActiveEnemies() { return readOnlyActiveEnemies; }
     public int getCurrentWave() { return currentWave; }
     public int getScore() { return score; }
     public int getEnemiesDefeated() { return enemiesDefeated; }

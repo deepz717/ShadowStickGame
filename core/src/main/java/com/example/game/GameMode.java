@@ -8,6 +8,7 @@ public enum GameMode {
     ARCADE("Arcade Mode", "8 AI opponents + boss fights"),
     SURVIVAL("Survival Mode", "Endless waves with power-ups"),
     TRAINING("Training Mode", "Practice combos on a training dummy"),
+    ONLINE("Online 1v1", "Fight another player over the internet"),
     TAG_TEAM("Tag Team Mode", "Switch between two characters");
 
     private final String displayName;

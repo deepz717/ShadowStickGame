@@ -13,7 +13,16 @@ public abstract class Weapon {
     }
 
     public abstract void update(float dt, StickPlayer opponent);
-    public abstract void render(ShapeRenderer shapeRenderer, float bodyBottomY, float armDirection);
+    /** Cosmetic-only time advancement for authoritative online matches. */
+    public void updateVisual(float dt) {
+        if (player.isAttacking) player.attackTimer = Math.max(0f, player.attackTimer - Math.max(0f, dt));
+    }
+    /** Starts weapon presentation for a server-confirmed attack without resolving local damage. */
+    public void playVisualAttack() {
+        player.isAttacking = true;
+        player.attackTimer = 0.25f;
+    }
+    public abstract void render(ShapeRenderer shapeRenderer, FighterPose pose);
     public abstract void attack();
     public abstract void directionalAttack(float angle);
     public abstract String getWeaponName();

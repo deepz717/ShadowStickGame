@@ -11,7 +11,6 @@ public class ShotgunWeapon extends Weapon {
     private static final float RELOAD_TIME = 0.6f;
     private static final int PELLET_DAMAGE = 12;
     private static final int PELLET_COUNT = 6;
-    private static final float SPREAD_ANGLE = 30f; // Slightly wider spread for longer range
     private static final int MAX_AMMO = 3;
     private static final int AMMO_PER_SHOT = 1;
     private static final float STUN_DURATION = 1.0f;
@@ -44,7 +43,7 @@ public class ShotgunWeapon extends Weapon {
         if (isAttacking) {
             attackTimer -= dt;
 
-            if (!hasFired && attackTimer > ATTACK_DURATION - 0.1f) {
+            if (!hasFired && attackTimer > 0f) {
                 if (currentAmmo > 0) {
                     fireShotgun(opponent);
                     hasFired = true;
@@ -64,9 +63,43 @@ public class ShotgunWeapon extends Weapon {
     }
 
     @Override
-    public void render(ShapeRenderer shapeRenderer, float bodyBottomY, float armDirection) {
-        float handX = player.getPosition().x + (15f * armDirection);
-        float handY = bodyBottomY + 5f;
+    public void updateVisual(float dt) {
+        if (player.isAttacking) player.attackTimer = Math.max(0f, player.attackTimer - Math.max(0f, dt));
+        if (isReloading) {
+            reloadTimer -= dt;
+            if (reloadTimer <= 0f) { isReloading = false; currentAmmo = MAX_AMMO; }
+        }
+        if (isAttacking) {
+            attackTimer -= dt;
+            player.attackTimer = Math.max(0f, attackTimer);
+            if (attackTimer <= 0f) {
+                isAttacking = false;
+                hasFired = false;
+                player.attackTimer = 0f;
+                if (currentAmmo == 0 && !isReloading) startReload();
+            }
+        }
+    }
+
+    @Override
+    public void playVisualAttack() {
+        // The server has already accepted this attack. Start presentation even if
+        // local cosmetic ammo/reload state has drifted by a snapshot.
+        if (isReloading) { isReloading = false; reloadTimer = 0f; }
+        if (currentAmmo <= 0) currentAmmo = MAX_AMMO;
+        isAttacking = true;
+        hasFired = true;
+        attackTimer = ATTACK_DURATION;
+        currentAmmo--;
+        player.isAttacking = true;
+        player.attackTimer = ATTACK_DURATION;
+    }
+
+    @Override
+    public void render(ShapeRenderer shapeRenderer, FighterPose pose) {
+        float armDirection = player.isFacingRight() ? 1f : -1f;
+        float handX = pose.backHand.x;
+        float handY = pose.backHand.y;
 
         drawShotgunBody(shapeRenderer, handX, handY, armDirection);
         drawChamberBullets(shapeRenderer, handX, handY, armDirection);
@@ -83,25 +116,34 @@ public class ShotgunWeapon extends Weapon {
     }
 
     private void drawShotgunBody(ShapeRenderer shapeRenderer, float handX, float handY, float armDirection) {
-        shapeRenderer.setColor(0.3f, 0.3f, 0.3f, 1f);
-        float barrelLength = 50f;
-        shapeRenderer.rectLine(handX, handY, handX + (barrelLength * armDirection), handY, 4f);
-
-        shapeRenderer.setColor(0.2f, 0.2f, 0.2f, 1f);
-        shapeRenderer.rectLine(handX + (barrelLength * 0.8f * armDirection), handY - 3f,
-            handX + (barrelLength * armDirection), handY + 3f, 5f);
-
-        shapeRenderer.setColor(0.4f, 0.4f, 0.4f, 1f);
-        shapeRenderer.rectLine(handX - (10f * armDirection), handY - 2f,
-            handX + (15f * armDirection), handY + 2f, 6f);
-
-        shapeRenderer.setColor(0.5f, 0.3f, 0.1f, 1f);
-        float pumpX = handX + (5f * armDirection);
-        shapeRenderer.rectLine(pumpX, handY - 8f, pumpX, handY + 8f, 4f);
-
-        shapeRenderer.setColor(0.5f, 0.3f, 0.1f, 1f);
-        shapeRenderer.rectLine(handX - (15f * armDirection), handY,
-            handX - (5f * armDirection), handY, 8f);
+        float pumpOffset = isReloading ? (float)Math.sin((1f - reloadTimer / RELOAD_TIME) * Math.PI) * 4f : 0f;
+        float muzzleX = handX + 52f * armDirection;
+        // Heavy blued-steel twin barrel and receiver.
+        shapeRenderer.setColor(0.1f, 0.13f, 0.17f, 1f);
+        shapeRenderer.rectLine(handX + 6f * armDirection, handY + 1.8f,
+            muzzleX, handY + 1.8f, 7f);
+        shapeRenderer.rectLine(handX + 8f * armDirection, handY - 2.2f,
+            muzzleX, handY - 2.2f, 5.5f);
+        shapeRenderer.setColor(0.43f, 0.49f, 0.53f, 1f);
+        shapeRenderer.rectLine(handX + 11f * armDirection, handY + 4f,
+            muzzleX - 5f * armDirection, handY + 4f, 1.3f);
+        shapeRenderer.setColor(0.18f, 0.2f, 0.22f, 1f);
+        shapeRenderer.rectLine(muzzleX - 3f * armDirection, handY - 4f,
+            muzzleX + 2f * armDirection, handY + 4f, 4f);
+        // Walnut stock and fore-end, with a visible pump grip.
+        shapeRenderer.setColor(0.42f, 0.23f, 0.11f, 1f);
+        shapeRenderer.rectLine(handX - 16f * armDirection, handY,
+            handX + 3f * armDirection, handY, 9f);
+        shapeRenderer.rectLine(handX + (14f + pumpOffset) * armDirection, handY - 4f,
+            handX + (30f + pumpOffset) * armDirection, handY - 4f, 8f);
+        shapeRenderer.setColor(0.68f, 0.42f, 0.2f, 1f);
+        shapeRenderer.rectLine(handX + 16f * armDirection, handY - 1f,
+            handX + 29f * armDirection, handY - 1f, 1.4f);
+        shapeRenderer.setColor(0.08f, 0.09f, 0.11f, 1f);
+        shapeRenderer.rectLine(handX + 9f * armDirection, handY - 3f,
+            handX + 9f * armDirection, handY - 11f, 4f);
+        shapeRenderer.rectLine(handX + 11f * armDirection, handY + 7f,
+            handX + 11f * armDirection, handY + 10f, 2f);
     }
 
     private void drawChamberBullets(ShapeRenderer shapeRenderer, float handX, float handY, float armDirection) {
@@ -128,7 +170,7 @@ public class ShotgunWeapon extends Weapon {
 
         shapeRenderer.setColor(1f, 0.8f, 0.2f, 0.6f);
         for (int i = 0; i < PELLET_COUNT; i++) {
-            float angleOffset = (i - PELLET_COUNT/2) * (SPREAD_ANGLE / PELLET_COUNT);
+            float angleOffset = (i - (PELLET_COUNT - 1) / 2f) * 6f;
             float blastAngle = (player.isFacingRight() ? 0f : 180f) + angleOffset + player.attackAngle;
 
             float endX = handX + (float)Math.cos(Math.toRadians(blastAngle)) * blastLength;
@@ -213,7 +255,7 @@ public class ShotgunWeapon extends Weapon {
     }
 
     private void fireShotgun(StickPlayer opponent) {
-        if (opponent.isUnstoppable()) return;
+        if (opponent == null || opponent.isUnstoppable()) return;
 
         Vector2 playerPos = player.getPosition();
         Vector2 opponentPos = opponent.getPosition();
@@ -225,7 +267,9 @@ public class ShotgunWeapon extends Weapon {
         // INCREASED RANGE CHECKS
         boolean isInFront = (horizontalDirection == playerFacing);
         boolean isInRange = distance < MAX_RANGE; // Now 150f range
-        boolean isAtRightHeight = Math.abs(opponentPos.y - playerPos.y) < 60f; // Increased height tolerance
+        float targetHeight = opponentPos.y + 15f;
+        float attackHeight = playerPos.y + 5f + (float)Math.tan(Math.toRadians(player.attackAngle)) * distance;
+        boolean isAtRightHeight = Math.abs(targetHeight - attackHeight) < 35f;
 
         if (isInFront && isInRange && isAtRightHeight) {
             int hits = calculateHits(distance);
@@ -265,12 +309,6 @@ public class ShotgunWeapon extends Weapon {
             EnhancedStickPlayer enhancedOpponent = (EnhancedStickPlayer) opponent;
             enhancedOpponent.applyStun(STUN_DURATION);
         }
-// In applyShotgunHit method of ShotgunWeapon.java, add:
-        opponent.takeDamage(totalDamage);
-        opponent.takeHit();
-
-// Add shotgun blast sound
-// playShotgunHit()
         float knockbackX = (player.isFacingRight() ? 12f : -12f) * (hits / (float)PELLET_COUNT);
         float knockbackY = 8f * (hits / (float)PELLET_COUNT);
         opponent.applyKnockback(knockbackX, knockbackY);

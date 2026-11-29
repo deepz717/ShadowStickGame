@@ -20,6 +20,12 @@ public class EnhancedStickPlayer extends StickPlayer {
     private int baseHealth;
     private float damageMultiplier = 1.0f;
     private float speedMultiplier = 1.0f;
+    private float baseSpeedMultiplier = 1.0f;
+    private float speedPowerUpTimer = 0f;
+    private float damagePowerUpTimer = 0f;
+    private float damagePowerUpMultiplier = 1f;
+    private float baseDamageMultiplier = 1f;
+    private float bleedRemainder = 0f;
 
     // Status effects
     private Map<String, StatusEffect> statusEffects = new HashMap<>();
@@ -32,6 +38,7 @@ public class EnhancedStickPlayer extends StickPlayer {
     private float kamehamehaThrowTime = 0f;
     private final Vector2 kamehamehaPos = new Vector2();
     private final Vector2 kamehamehaVelocity = new Vector2();
+    private final Vector2 kamehamehaPreviousPos = new Vector2();
     private static final float KAMEHAMEHA_CHARGE_DURATION = 1.5f;
     private static final float KAMEHAMEHA_THROW_DURATION = 2.0f;
     private static final float KAMEHAMEHA_SPEED = 400f;
@@ -42,13 +49,11 @@ public class EnhancedStickPlayer extends StickPlayer {
         float duration;
         float damagePerSecond;
         String type;
-        float startTime;
 
         StatusEffect(String type, float duration, float dps) {
             this.type = type;
             this.duration = duration;
             this.damagePerSecond = dps;
-            this.startTime = duration;
         }
     }
 
@@ -59,6 +64,16 @@ public class EnhancedStickPlayer extends StickPlayer {
 
     @Override
     public void update(float dt, StickPlayer opponent) {
+        if (speedPowerUpTimer > 0f) {
+            speedPowerUpTimer = Math.max(0f, speedPowerUpTimer - dt);
+        }
+        if (damagePowerUpTimer > 0f) {
+            damagePowerUpTimer = Math.max(0f, damagePowerUpTimer - dt);
+            if (damagePowerUpTimer == 0f) {
+                damagePowerUpMultiplier = 1f;
+                damageMultiplier = baseDamageMultiplier + comboCount * COMBO_DAMAGE_MULTIPLIER;
+            }
+        }
         // Update combo timer
         if (comboCount > 0) {
             comboResetTimer -= dt;
@@ -73,10 +88,11 @@ public class EnhancedStickPlayer extends StickPlayer {
         // Update Kamehameha throw
         if (isThrowingKamehameha) {
             kamehamehaThrowTime -= dt;
+            kamehamehaPreviousPos.set(kamehamehaPos);
             kamehamehaPos.x += kamehamehaVelocity.x * dt;
             kamehamehaPos.y += kamehamehaVelocity.y * dt;
 
-            if (kamehamehaThrowTime <= 0) {
+            if (kamehamehaThrowTime <= 0 || Math.abs(kamehamehaPos.x) > 900f) {
                 isThrowingKamehameha = false;
             } else {
                 checkKamehamehaCollision(opponent, KAMEHAMEHA_DAMAGE);
@@ -111,15 +127,15 @@ public class EnhancedStickPlayer extends StickPlayer {
         comboResetTimer = COMBO_RESET_TIME;
 
         // Apply combo damage bonus
-        damageMultiplier = 1.0f + (comboCount * COMBO_DAMAGE_MULTIPLIER);
-
         // Cap combo at 10 hits
         if (comboCount > 10) comboCount = 10;
+        damageMultiplier = Math.max(baseDamageMultiplier, damagePowerUpMultiplier) +
+            (comboCount * COMBO_DAMAGE_MULTIPLIER);
     }
 
     public void resetCombo() {
         comboCount = 0;
-        damageMultiplier = 1.0f;
+        damageMultiplier = Math.max(baseDamageMultiplier, damagePowerUpMultiplier);
         comboResetTimer = 0f;
     }
 
@@ -128,18 +144,19 @@ public class EnhancedStickPlayer extends StickPlayer {
 
     // Status effect methods
     public void applyBleed(int totalDamage, float duration) {
+        if (duration <= 0f || totalDamage <= 0) return;
         float dps = totalDamage / duration;
         statusEffects.put("bleed", new StatusEffect("bleed", duration, dps));
     }
 
     public void applyFreeze(float duration) {
-        speedMultiplier = 0.3f; // Slow down significantly
+        if (duration <= 0f) return;
         statusEffects.put("freeze", new StatusEffect("freeze", duration, 0));
     }
 
     public void applyStun(float duration) {
+        if (duration <= 0f) return;
         // Stun effect: player can't move or attack for the duration
-        speedMultiplier = 0f; // Can't move
         statusEffects.put("stun", new StatusEffect("stun", duration, 0));
 
         // Reset any current attacks
@@ -151,7 +168,8 @@ public class EnhancedStickPlayer extends StickPlayer {
 
     public void clearStatusEffects() {
         statusEffects.clear();
-        speedMultiplier = 1.0f;
+        bleedRemainder = 0f;
+        speedMultiplier = speedPowerUpTimer > 0f ? Math.max(baseSpeedMultiplier, 1.5f) : baseSpeedMultiplier;
     }
 
     public boolean hasStatusEffect(String type) {
@@ -161,19 +179,49 @@ public class EnhancedStickPlayer extends StickPlayer {
     // Stat customization methods
     public void setBaseHealth(int health) {
         this.baseHealth = health;
-        this.health = Math.min(health, this.health);
+        this.health = health;
     }
 
     public void setDamageMultiplier(float multiplier) {
-        this.damageMultiplier = multiplier;
+        this.baseDamageMultiplier = Math.max(0f, multiplier);
+        this.damageMultiplier = this.baseDamageMultiplier + comboCount * COMBO_DAMAGE_MULTIPLIER;
     }
 
     public void setSpeedMultiplier(float multiplier) {
-        this.speedMultiplier = multiplier;
+        this.baseSpeedMultiplier = Math.max(0f, multiplier);
+        this.speedMultiplier = statusEffects.containsKey("stun") ? 0f :
+            (statusEffects.containsKey("freeze") ? Math.min(this.baseSpeedMultiplier, 0.3f) : this.baseSpeedMultiplier);
+    }
+
+    public void setPowerUpSpeedMultiplier(float multiplier, float duration) {
+        if (duration <= 0f) return;
+        this.speedPowerUpTimer = Math.max(speedPowerUpTimer, duration);
+        this.speedMultiplier = statusEffects.containsKey("stun") ? 0f :
+            (statusEffects.containsKey("freeze") ? Math.min(baseSpeedMultiplier, 0.3f) :
+                Math.max(baseSpeedMultiplier, multiplier));
+    }
+
+    public void setPowerUpDamageMultiplier(float multiplier, float duration) {
+        if (duration <= 0f) return;
+        damagePowerUpMultiplier = Math.max(damagePowerUpMultiplier, multiplier);
+        damageMultiplier = Math.max(baseDamageMultiplier, damagePowerUpMultiplier) +
+            comboCount * COMBO_DAMAGE_MULTIPLIER;
+        damagePowerUpTimer = Math.max(damagePowerUpTimer, duration);
     }
 
     public int getBaseHealth() { return baseHealth; }
     public float getSpeedMultiplier() { return speedMultiplier; }
+    public void resetEffects() {
+        clearStatusEffects();
+        comboCount = 0;
+        comboResetTimer = 0f;
+        bleedRemainder = 0f;
+        speedPowerUpTimer = 0f;
+        damagePowerUpTimer = 0f;
+        damagePowerUpMultiplier = 1f;
+        damageMultiplier = baseDamageMultiplier;
+        speedMultiplier = baseSpeedMultiplier;
+    }
 
     // Override movement to apply speed multiplier
     @Override
@@ -186,11 +234,14 @@ public class EnhancedStickPlayer extends StickPlayer {
     public void takeDamage(int damage) {
         // Only apply multiplier to incoming damage, not healing (negative damage)
         if (damage > 0) {
-            super.takeDamage((int)(damage * damageMultiplier));
+            super.takeDamage(Math.max(1, (int)(damage * damageMultiplier)));
         } else {
             super.takeDamage(damage);
         }
     }
+
+    @Override
+    public int getHealth() { return health; }
 
     // Kamehameha methods
     public void startKamehamehaCharge() {
@@ -208,6 +259,7 @@ public class EnhancedStickPlayer extends StickPlayer {
 
             // Set initial position and velocity for the thrown ball
             kamehamehaPos.set(position.x + (facingRight ? 40f : -40f), position.y);
+            kamehamehaPreviousPos.set(kamehamehaPos);
             kamehamehaVelocity.set(facingRight ? KAMEHAMEHA_SPEED : -KAMEHAMEHA_SPEED, 0);
         } else {
             // Cancel if not fully charged
@@ -217,7 +269,7 @@ public class EnhancedStickPlayer extends StickPlayer {
     }
 
     private void checkKamehamehaCollision(StickPlayer opponent, int damage) {
-        if (opponent.isUnstoppable()) return;
+        if (opponent == null || opponent.isUnstoppable()) return;
 
         float ballSize = 30f;
         float bx = opponent.getPosition().x - 15f;
@@ -225,10 +277,13 @@ public class EnhancedStickPlayer extends StickPlayer {
         float bw = 30f;
         float bh = 50f;
 
-        // Circle-rectangle collision for thrown Kamehameha
-        if (kamehamehaPos.x + ballSize > bx && kamehamehaPos.x - ballSize < bx + bw &&
+        // Swept bounds prevent the fast projectile tunnelling through an opponent.
+        float left = Math.min(kamehamehaPos.x, kamehamehaPreviousPos.x) - ballSize;
+        float right = Math.max(kamehamehaPos.x, kamehamehaPreviousPos.x) + ballSize;
+        if (right > bx && left < bx + bw &&
             kamehamehaPos.y + ballSize > by && kamehamehaPos.y - ballSize < by + bh) {
             opponent.takeDamage(damage);
+            opponent.takeHit();
             opponent.applyKnockback(facingRight ? 15f : -15f, 10f);
             isThrowingKamehameha = false;
         }
@@ -252,31 +307,30 @@ public class EnhancedStickPlayer extends StickPlayer {
             kamehamehaThrowTime = 0f;
         }
 
-        // Also clear any stuck status effects
-        if (Math.random() < 0.001) { // Small chance to clear status effects
-            clearStatusEffects();
-        }
     }
 
     private void updateStatusEffects(float dt) {
+        final boolean[] activeMovementEffects = new boolean[2];
         statusEffects.entrySet().removeIf(entry -> {
             StatusEffect effect = entry.getValue();
             effect.duration -= dt;
 
             if (effect.damagePerSecond > 0) {
-                takeDamage((int)(effect.damagePerSecond * dt));
+                bleedRemainder += effect.damagePerSecond * dt;
+                int damage = (int) bleedRemainder;
+                if (damage > 0) {
+                    takeDamage(damage);
+                    bleedRemainder -= damage;
+                }
             }
 
-            if (effect.duration <= 0f) {
-                if ("freeze".equals(effect.type)) {
-                    speedMultiplier = 1.0f;
-                } else if ("stun".equals(effect.type)) {
-                    speedMultiplier = 1.0f; // Restore movement after stun
-                }
-                return true;
-            }
+            if (effect.duration <= 0f) return true;
+            if ("freeze".equals(effect.type)) activeMovementEffects[0] = true;
+            if ("stun".equals(effect.type)) activeMovementEffects[1] = true;
             return false;
         });
+        speedMultiplier = activeMovementEffects[1] ? 0f : (activeMovementEffects[0] ? Math.min(baseSpeedMultiplier, 0.3f) :
+            (speedPowerUpTimer > 0f ? Math.max(baseSpeedMultiplier, 1.5f) : baseSpeedMultiplier));
     }
 
     @Override
@@ -311,13 +365,9 @@ public class EnhancedStickPlayer extends StickPlayer {
         }
 
         // Base coordinates
-        float headY = position.y + 30f + jumpAnimation - (crouchAmount * 10f);
-        float bodyTopY = position.y + 20f + jumpAnimation - (crouchAmount * 10f);
         float bodyBottomY = position.y + jumpAnimation - (crouchAmount * 15f);
-
-        float bodySway = (float)Math.sin(walkAnimationTimer) * 2f * (1f - crouchAmount);
         float armDirection = facingRight ? 1f : -1f;
-        float armSway = (float)Math.sin(walkAnimationTimer + (facingRight ? 0 : Math.PI)) * 5f * (1f - crouchAmount);
+        fighterPose.build(this);
 
         // Draw unstoppable aura only when fully charged
         if (isChargingKamehameha && kamehamehaChargeTime >= KAMEHAMEHA_CHARGE_DURATION) {
@@ -334,26 +384,16 @@ public class EnhancedStickPlayer extends StickPlayer {
             drawThrownKamehameha(shapeRenderer);
         }
 
-        // Draw weapon (stick or AK47) - HIDE during special moves
-        if (!isChargingKamehameha && !isThrowingKamehameha && !isSpecialAttacking) {
-            if (currentWeapon != null) {
-                currentWeapon.render(shapeRenderer, bodyBottomY, armDirection);
-            }
-        }
-
-        // Draw character
-        if (isFlipping) {
-            drawFlippedCharacter(shapeRenderer, headY, bodyTopY, bodyBottomY, bodySway, armDirection, armSway, position.x, bodyTopY);
-        } else {
-            drawNormalCharacter(shapeRenderer, headY, bodyTopY, bodyBottomY, bodySway, armDirection, armSway);
-        }
+        fighterPose.render(shapeRenderer, this);
+        if (!isChargingKamehameha && !isThrowingKamehameha && !isSpecialAttacking && currentWeapon != null)
+            currentWeapon.render(shapeRenderer, fighterPose);
 
         // Draw health bar
-        drawHealthBar(shapeRenderer, headY);
+        drawHealthBar(shapeRenderer, fighterPose.head.y);
 
         // Draw combo counter (keep this, it's useful visual feedback)
         if (comboCount > 1) {
-            drawComboCounter(shapeRenderer, headY);
+            drawComboCounter(shapeRenderer, fighterPose.head.y);
         }
     }
 
@@ -384,33 +424,35 @@ public class EnhancedStickPlayer extends StickPlayer {
     private void drawKamehamehaCharge(ShapeRenderer shapeRenderer, float bodyBottomY, float armDirection) {
         float chargeProgress = kamehamehaChargeTime / KAMEHAMEHA_CHARGE_DURATION;
         float chargeSize = 8f + chargeProgress * 15f;
+        float handX = fighterPose.frontHand.x;
+        float handY = fighterPose.frontHand.y;
 
         // Energy glow around hands
         shapeRenderer.setColor(0.2f, 0.6f, 1f, 0.6f);
-        shapeRenderer.circle(position.x + (armDirection * 30f), bodyBottomY + 8f, chargeSize + 8f);
+        shapeRenderer.circle(handX, handY, chargeSize + 8f);
 
         // Main charging ball
         shapeRenderer.setColor(0.2f, 0.6f, 1f, 0.9f);
-        shapeRenderer.circle(position.x + (armDirection * 30f), bodyBottomY + 8f, chargeSize);
+        shapeRenderer.circle(handX, handY, chargeSize);
 
         // Inner core
         shapeRenderer.setColor(0.9f, 1f, 1f, 1f);
-        shapeRenderer.circle(position.x + (armDirection * 30f), bodyBottomY + 8f, chargeSize * 0.6f);
+        shapeRenderer.circle(handX, handY, chargeSize * 0.6f);
 
         // Energy particles
         shapeRenderer.setColor(1f, 1f, 1f, 0.8f);
         for (int i = 0; i < 8; i++) {
             float angle = (float)i * 45f + (kamehamehaChargeTime * 360f);
             float dist = chargeSize + 8f;
-            float particleX = position.x + (armDirection * 30f) + (float)Math.cos(Math.toRadians(angle)) * dist;
-            float particleY = bodyBottomY + 8f + (float)Math.sin(Math.toRadians(angle)) * dist;
+            float particleX = handX + (float)Math.cos(Math.toRadians(angle)) * dist;
+            float particleY = handY + (float)Math.sin(Math.toRadians(angle)) * dist;
             shapeRenderer.circle(particleX, particleY, 3f);
         }
 
         // Special glow when fully charged
         if (chargeProgress >= 1.0f) {
             shapeRenderer.setColor(1f, 0.9f, 0.2f, 0.7f);
-            shapeRenderer.circle(position.x + (armDirection * 30f), bodyBottomY + 8f, chargeSize + 15f);
+            shapeRenderer.circle(handX, handY, chargeSize + 15f);
         }
     }
 
@@ -474,6 +516,21 @@ public class EnhancedStickPlayer extends StickPlayer {
     public boolean isThrowingKamehameha() { return isThrowingKamehameha; }
     public float getKamehamehaChargeProgress() { return kamehamehaChargeTime / KAMEHAMEHA_CHARGE_DURATION; }
     public float getKamehamehaActiveTime() { return kamehamehaThrowTime; }
+
+    /** Applies server-owned special-move state for rendering only; it never performs hit detection. */
+    public void applyNetworkSpecialState(boolean charging, float charge, boolean throwing,
+                                         float x, float y, float velocityX, float dt) {
+        isChargingKamehameha = charging;
+        kamehamehaChargeTime = Math.max(0f, Math.min(1f, charge)) * KAMEHAMEHA_CHARGE_DURATION;
+        isThrowingKamehameha = throwing;
+        kamehamehaThrowTime = throwing ? KAMEHAMEHA_THROW_DURATION : 0f;
+        if (throwing) {
+            kamehamehaPos.set(x, y);
+            kamehamehaPreviousPos.set(x - velocityX * dt, y);
+            kamehamehaVelocity.set(velocityX, 0f);
+            kamehamehaPos.x += velocityX * Math.max(0f, dt);
+        }
+    }
 
     @Override
     public boolean isUnstoppable() {

@@ -24,7 +24,7 @@ public class Main extends Game {
         setScreen(gameScreen);
 
         // Optionally adjust log level in debug builds:
-        Gdx.app.log("Main", "Game created, GameScreen set");
+        if (Gdx.app != null) Gdx.app.log("Main", "Game created, GameScreen set");
     }
 
     @Override
@@ -37,42 +37,32 @@ public class Main extends Game {
     public void resize(int width, int height) {
         // Forward resize to the active screen (super does this, but explicit can be helpful)
         super.resize(width, height);
-        if (gameScreen != null) gameScreen.resize(width, height);
     }
 
     @Override
     public void pause() {
         super.pause();
-        if (gameScreen != null) gameScreen.pause();
     }
 
     @Override
     public void resume() {
         super.resume();
-        if (gameScreen != null) gameScreen.resume();
     }
 
     @Override
     public void dispose() {
-        // Dispose shared resources first then screens to avoid using freed resources.
+        // Game.dispose() disposes the active screen; screen resources must be released
+        // before the shared SpriteBatch is disposed.
         try {
+            super.dispose();
+        } finally {
             if (batch != null) {
                 batch.dispose();
                 batch = null;
             }
-        } catch (Throwable t) {
-            Gdx.app.error("Main", "Error disposing batch: " + t.getMessage());
+            gameScreen = null;
         }
 
-        try {
-            if (gameScreen != null) {
-                gameScreen.dispose();
-                gameScreen = null;
-            }
-        } catch (Throwable t) {
-            Gdx.app.error("Main", "Error disposing gameScreen: " + t.getMessage());
-        }
-
-        Gdx.app.log("Main", "Disposed Main resources");
+        if (Gdx.app != null) Gdx.app.log("Main", "Disposed Main resources");
     }
 }

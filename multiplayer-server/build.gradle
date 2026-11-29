@@ -1,0 +1,26 @@
+plugins {
+    id 'application'
+}
+
+group = 'com.shadowstick'
+version = '1.0.0'
+
+repositories { mavenCentral() }
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+dependencies {
+    implementation 'io.javalin:javalin:6.7.0'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    runtimeOnly 'org.slf4j:slf4j-simple:2.0.16'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation 'org.assertj:assertj-core:3.27.3'
+}
+
+application { mainClass = 'com.shadowstick.server.ServerMain' }
+
+tasks.withType(Test).configureEach { useJUnitPlatform() }

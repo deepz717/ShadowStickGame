@@ -17,6 +17,10 @@ public class TrainingDummy extends EnhancedStickPlayer {
 
     @Override
     public void takeDamage(int damage) {
+        if (!invincible) {
+            super.takeDamage(damage);
+            return;
+        }
         if (damage <= 0) {
             // Allow healing in training mode
             super.takeDamage(damage);
@@ -65,6 +69,7 @@ public class TrainingDummy extends EnhancedStickPlayer {
 
     @Override
     public void render(ShapeRenderer shapeRenderer) {
+        if (!isOnScreen()) return;
         // Add training dummy indicator
         if (isPlayer1) {
             shapeRenderer.setColor(0.5f, 0.5f, 1f, 0.3f);
@@ -82,7 +87,7 @@ public class TrainingDummy extends EnhancedStickPlayer {
         totalDamageTaken = 0f;
         lastHitTime = 0f;
         dps = 0f;
-        position.set(600f, 100f);
+        position.set(450f, 100f);
         velocity.set(0, 0);
         clearStatusEffects();
         resetCombo();
